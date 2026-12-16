@@ -1,0 +1,70 @@
+name: 変更セットの確認
+
+on:
+  # 空欄3: PRを作ったときと、PRにpushしたときに実行するきっかけ
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  STACK_NAME: practice-storage
+  CHANGE_SET_NAME: pr-${{ github.event.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: リポジトリの内容を取り出す
+        uses: actions/checkout@v7
+
+      - name: AWSから一時的な認証情報を受け取る
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          # 空欄4: PR用のロールのARNを登録したシークレットの名前
+          role-to-assume: ${{ secrets.AWS_CHANGESET_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+          disable-retry: true
+
+      - name: 変更セットを作る
+        run: |
+          aws cloudformation create-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$CHANGE_SET_NAME" \
+            --template-body file://templates/storage.yml
+
+      - name: 何が変わるかを表示する
+        run: |
+          if aws cloudformation wait change-set-create-complete \
+            --stack-name "$STACK_NAME" --change-set-name "$CHANGE_SET_NAME"; then
+            result=$(aws cloudformation describe-change-set \
+              --stack-name "$STACK_NAME" --change-set-name "$CHANGE_SET_NAME" \
+              --query 'Changes[].ResourceChange.{Action:Action,LogicalId:LogicalResourceId,Replacement:Replacement,Type:ResourceType}' \
+              --output table)
+          else
+            reason=$(aws cloudformation describe-change-set \
+              --stack-name "$STACK_NAME" --change-set-name "$CHANGE_SET_NAME" \
+              --query StatusReason --output text)
+            # 変更が1つもないときも、変更セットは「失敗」になる。これは問題ない
+            if [[ "$reason" != *"didn't contain changes"* && "$reason" != *"No updates are to be performed"* ]]; then
+              echo "変更セットを作れませんでした: $reason"
+              exit 1
+            fi
+            result="変更はありません"
+          fi
+          {
+            echo "### $STACK_NAME で変わるもの"
+            echo '```text'
+            echo "$result"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # 前のステップが失敗したときは実行されず、変更セットが残る。AWSの画面で原因を調べられる
+      - name: 確認が済んだ変更セットを消す
+        run: |
+          aws cloudformation delete-change-set \
+            --stack-name "$STACK_NAME" --change-set-name "$CHANGE_SET_NAME"

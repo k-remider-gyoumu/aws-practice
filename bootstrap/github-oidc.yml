@@ -34,7 +34,40 @@ Resources:
                 # 空欄2: 接続を許可するブランチの名前
                 "token.actions.githubusercontent.com:sub": !Sub "${SubjectPrefix}:ref:refs/heads/main"
 
+  # PRから変更セットを確認するためのロール
+  ChangeSetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                # 空欄1: PRで実行されたときの sub の末尾
+                "token.actions.githubusercontent.com:sub": !Sub "${SubjectPrefix}:pull_request"
+      Policies:
+        - PolicyName: preview-change-set
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  # 空欄2: 変更セットを「作る」操作。「実行する」操作は、絶対に入れない
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DeleteChangeSet
+                # 対象は practice-storage スタックだけ
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/practice-storage/*"
+
 Outputs:
   RoleArn:
     Description: Register this value as the GitHub secret AWS_ROLE_ARN
     Value: !GetAtt ConnectionCheckRole.Arn
+  ChangeSetRoleArn:
+    Description: Register this value as the GitHub secret AWS_CHANGESET_ROLE_ARN
+    Value: !GetAtt ChangeSetRole.Arn
