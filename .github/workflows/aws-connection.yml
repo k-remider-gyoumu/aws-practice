@@ -1,0 +1,32 @@
+name: AWS接続の確認
+
+on:
+  workflow_dispatch:
+
+permissions:
+  # 空欄3: GitHubに身分証(IDトークン)を発行してもらうための権限。read か write か
+  id-token: write
+
+jobs:
+  check-connection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 身分証の sub を表示する
+        run: |
+          token=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r '.value')
+          echo "$token" | jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .sub'
+
+      - name: AWSから一時的な認証情報を受け取る
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          # 空欄4: ロールのARNを登録したシークレットの名前
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+          disable-retry: true
+
+      - name: 自分が誰かをAWSに聞く
+        run: aws sts get-caller-identity
