@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: OIDC connection from GitHub Actions (learning)
+
+Parameters:
+  SubjectPrefix:
+    Type: String
+    Description: Repository allowed to connect, e.g. repo:owner@123/aws-practice@456
+    AllowedPattern: '^repo:[\w.-]+@\d+/[\w.-]+@\d+$'
+
+Resources:
+  # GitHubを「身分証の発行元」として、AWSに登録する
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  # GitHub Actionsが引き受けるロール。権限(ポリシー)は、まだ何も付けない
+  ConnectionCheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                # 空欄1: 身分証の宛先。上の ClientIdList と同じ値
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                # 空欄2: 接続を許可するブランチの名前
+                "token.actions.githubusercontent.com:sub": !Sub "${SubjectPrefix}:ref:refs/heads/main"
+
+Outputs:
+  RoleArn:
+    Description: Register this value as the GitHub secret AWS_ROLE_ARN
+    Value: !GetAtt ConnectionCheckRole.Arn
