@@ -1,0 +1,13 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Storage for learning
+
+Resources:
+  LearningBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # インターネットへの公開を、すべて禁止する
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
