@@ -13,4 +13,3 @@ Resources:
         RestrictPublicBuckets: true
       VersioningConfiguration:
         Status: Enabled
-      BucketName: k-remider-gyoumu-practice
