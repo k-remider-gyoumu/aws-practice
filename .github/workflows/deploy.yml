@@ -1,0 +1,60 @@
+name: AWSへの反映
+
+on:
+  push:
+    branches:
+      # 空欄3: どのブランチに入ったら反映するか
+      - main
+    paths:
+      - templates/storage.yml
+      - .github/workflows/deploy.yml
+
+permissions:
+  contents: read
+  id-token: write
+
+# 反映は、同時に1つだけ。途中のものは止めない
+concurrency:
+  group: deploy-practice-storage
+  cancel-in-progress: false
+
+env:
+  STACK_NAME: practice-storage
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 空欄4: 承認のルールを設定した環境の名前
+    environment: production
+    steps:
+      - name: リポジトリの内容を取り出す
+        uses: actions/checkout@v7
+
+      - name: AWSから一時的な認証情報を受け取る
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+          disable-retry: true
+
+      # 変更セットの作成、実行、完了待ちを、まとめて行うコマンド
+      - name: スタックを更新する
+        env:
+          SERVICE_ROLE_ARN: ${{ secrets.AWS_STORAGE_SERVICE_ROLE_ARN }}
+        run: |
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-file templates/storage.yml \
+            --role-arn "$SERVICE_ROLE_ARN" \
+            --no-fail-on-empty-changeset
+
+      - name: 失敗したときに、理由を表示する
+        if: failure()
+        run: |
+          aws cloudformation describe-stack-events \
+            --stack-name "$STACK_NAME" --max-items 20 \
+            --query 'StackEvents[?contains(ResourceStatus, `FAILED`)].[Timestamp,LogicalResourceId,ResourceStatusReason]' \
+            --output table
