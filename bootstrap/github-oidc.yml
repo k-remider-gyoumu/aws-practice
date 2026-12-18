@@ -64,6 +64,72 @@ Resources:
                 # 対象は practice-storage スタックだけ
                 Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/practice-storage/*"
 
+  # CloudFormationが、バケットを変更するときに使うサービスロール
+  StorageServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            # GitHubではなく、CloudFormationだけが引き受けられる
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: update-practice-bucket
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # 設定の読み取りと、一部の設定の変更だけ。バケットの作成と削除は、あえて入れない
+              - Effect: Allow
+                Action:
+                  - s3:Get*
+                  - s3:List*
+                  - s3:PutBucketVersioning
+                  - s3:PutLifecycleConfiguration
+                  - s3:PutBucketPublicAccessBlock
+                Resource: !Sub "arn:${AWS::Partition}:s3:::practice-storage-*"
+
+  # 承認された後に、GitHub Actionsが引き受ける反映用のロール
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                # 空欄1: 「production という環境」で実行されたときの sub の末尾
+                "token.actions.githubusercontent.com:sub": !Sub "${SubjectPrefix}:environment:production"
+      Policies:
+        - PolicyName: deploy-practice-storage
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:GetTemplateSummary
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/practice-storage/*"
+              # CloudFormationに、サービスロールを渡すための権限
+              - Effect: Allow
+                Action: iam:PassRole
+                # 空欄2: 渡してよいロールの論理ID。この1つだけに絞る
+                Resource: !GetAtt StorageServiceRole.Arn
+                Condition:
+                  StringEquals:
+                    "iam:PassedToService": cloudformation.amazonaws.com
+
 Outputs:
   RoleArn:
     Description: Register this value as the GitHub secret AWS_ROLE_ARN
@@ -71,3 +137,9 @@ Outputs:
   ChangeSetRoleArn:
     Description: Register this value as the GitHub secret AWS_CHANGESET_ROLE_ARN
     Value: !GetAtt ChangeSetRole.Arn
+  DeployRoleArn:
+    Description: Register this value as the GitHub environment secret AWS_DEPLOY_ROLE_ARN
+    Value: !GetAtt DeployRole.Arn
+  StorageServiceRoleArn:
+    Description: Register this value as the GitHub environment secret AWS_STORAGE_SERVICE_ROLE_ARN
+    Value: !GetAtt StorageServiceRole.Arn
