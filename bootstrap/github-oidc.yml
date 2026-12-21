@@ -130,6 +130,48 @@ Resources:
                   StringEquals:
                     "iam:PassedToService": cloudformation.amazonaws.com
 
+  # 定期的にドリフトを確認するロール。読み取りだけで、何も変更できない
+  DriftCheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                # 空欄1: 定期実行は、どのブランチで動くか
+                "token.actions.githubusercontent.com:sub": !Sub "${SubjectPrefix}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: detect-practice-storage-drift
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  # 空欄2: スタックのドリフトを「検出する」操作
+                  - cloudformation:DetectStackDrift
+                  - cloudformation:DetectStackResourceDrift
+                  - cloudformation:DescribeStackResourceDrifts
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/practice-storage/*"
+              # スタックを指定しない読み取り操作なので、対象を絞れない
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStackDriftDetectionStatus
+                  - cloudformation:BatchDescribeTypeConfigurations
+                Resource: "*"
+              # 実際の設定を読むための権限。ドリフトの検出は、呼び出した人の権限で行われる
+              - Effect: Allow
+                Action:
+                  # 空欄3: S3の設定を「読む」操作の名前は、何で始まるか(* を使う)
+                  - s3:Get*
+                  - s3:List*
+                Resource: !Sub "arn:${AWS::Partition}:s3:::practice-storage-*"
+
 Outputs:
   RoleArn:
     Description: Register this value as the GitHub secret AWS_ROLE_ARN
@@ -143,3 +185,6 @@ Outputs:
   StorageServiceRoleArn:
     Description: Register this value as the GitHub environment secret AWS_STORAGE_SERVICE_ROLE_ARN
     Value: !GetAtt StorageServiceRole.Arn
+  DriftCheckRoleArn:
+    Description: Register this value as the GitHub secret AWS_DRIFT_ROLE_ARN
+    Value: !GetAtt DriftCheckRole.Arn
