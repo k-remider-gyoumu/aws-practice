@@ -1,0 +1,72 @@
+name: ドリフトの確認
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 空欄4: 毎日、日本時間の朝9時に実行する
+    - cron: "0 0 * * *"
+
+permissions:
+  id-token: write
+
+env:
+  STACK_NAME: practice-storage
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: AWSから一時的な認証情報を受け取る
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DRIFT_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+          disable-retry: true
+
+      - name: ドリフトを検出する
+        run: |
+          id=$(aws cloudformation detect-stack-drift --stack-name "$STACK_NAME" \
+            --query StackDriftDetectionId --output text)
+
+          # 検出には時間がかかるので、終わるまで10秒ごとに確かめる
+          for i in $(seq 30); do
+            status=$(aws cloudformation describe-stack-drift-detection-status \
+              --stack-drift-detection-id "$id" --query DetectionStatus --output text)
+            [ "$status" != "DETECTION_IN_PROGRESS" ] && break
+            sleep 10
+          done
+
+          if [ "$status" != "DETECTION_COMPLETE" ]; then
+            echo "ドリフトを検出できませんでした: $status"
+            aws cloudformation describe-stack-drift-detection-status \
+              --stack-drift-detection-id "$id" --query DetectionStatusReason --output text
+            exit 1
+          fi
+
+          drift=$(aws cloudformation describe-stack-drift-detection-status \
+            --stack-drift-detection-id "$id" --query StackDriftStatus --output text)
+
+          # 空欄5: テンプレートと実際の設定が「ずれている」ことを表す状態
+          if [ "$drift" = "DRIFTED" ]; then
+            result=$(aws cloudformation describe-stack-resource-drifts --stack-name "$STACK_NAME" \
+              --stack-resource-drift-status-filters MODIFIED DELETED \
+              --query 'StackResourceDrifts[].{Resource:LogicalResourceId,Status:StackResourceDriftStatus,Differences:PropertyDifferences[].join(`""`, [PropertyPath, `": "`, ExpectedValue, `" -> "`, ActualValue])}' \
+              --output yaml)
+            title="ドリフトがあります"
+          else
+            result="テンプレートと実際の設定は一致しています($drift)"
+            title="ドリフトはありません"
+          fi
+
+          {
+            echo "### $STACK_NAME: $title"
+            echo '```text'
+            echo "$result"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # ドリフトがあれば失敗にして、通知が届くようにする
+          [ "$title" = "ドリフトはありません" ]
